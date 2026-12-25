@@ -28,6 +28,7 @@ function normKid(k){
   if(!k) return;
   if(!k.pending || typeof k.pending !== 'object') k.pending = {};
   if(!k.created){ const n = parseInt(String(k.id||'').replace(/\D/g,'').slice(0,13)); k.created = n || Date.now(); }
+  if((k.tasks||[]).some(t=>t.once && t.once < today())) k.tasks = k.tasks.filter(t=>!(t.once && t.once < today()));
   (k.tasks||[]).forEach(t=>{ if(t.check == null) t.check = isHomework(t); });
 }
 function normAll(){ family.kids.forEach(normKid); }
@@ -150,7 +151,7 @@ const Cloud = {
         if(ch.type === 'removed'){ family.kids = family.kids.filter(k=>k.id !== id); delete this.last.kids[id]; return; }
         const d = ch.doc.data();
         let k = family.kids.find(x=>x.id === id);
-        const before = k ? { pending:{...(k.pending||{})}, done:{...(k.done||{})}, noteTs: k.note && k.note.ts } : null;
+        const before = k ? { pending:{...(k.pending||{})}, done:{...(k.done||{})}, noteTs: k.note && k.note.ts, taskIds: (k.tasks||[]).map(t=>t.id) } : null;
         const localPhoto = k && isRealPhoto(k.photo) ? k.photo : null;
         if(!k){ k = { id }; family.kids.push(k); }
         Object.keys(k).forEach(f=>{ if(f !== 'id' && !(f in d)) delete k[f]; });
@@ -158,7 +159,7 @@ const Cloud = {
         if(localPhoto) k.photo = localPhoto;
         this.last.kids[id] = fieldsOf(d);
         normKid(k);
-        if(before) kidChanged(k, before);
+        if(before){ kidChanged(k, before); kidNewTasks(k, before); }
       });
       family.kids.sort((a,b)=>(a.created||0)-(b.created||0));
       this.applying = false; this.on = true; this.setStatus('live');
@@ -237,6 +238,16 @@ function kidChanged(k, before){
     else if(!k.done[id]) showModal('🔁','ماما تقول', `«${t.name}» لم تكتمل بعد، جرّب مرة ثانية 💪`);
   });
 }
+function kidNewTasks(k, before){
+  if(device.role === 'parent' || !state || k.id !== state.id || !before.taskIds) return;
+  const fresh = (k.tasks||[]).filter(t=>!before.taskIds.includes(t.id) && t.byParent);
+  fresh.forEach(t=>{ sparkle(10); showModal('📝','مهمة جديدة من ماما وبابا', `${t.emoji} ${t.name}${t.once ? ' (لليوم فقط)' : ''}`); });
+}
+function checkBonus(){
+  if(device.role === 'parent' || !state || !state.bonus || state.bonus.seen) return;
+  const b = state.bonus; state.bonus = { ...b, seen:true }; save();
+  sparkle(35); cheer(); showModal('🎉', `+${b.n} ${b.n === 1 ? 'نقطة' : (b.n === 2 ? 'نقطتان' : 'نقاط')} من ماما وبابا!`, b.reason ? `لأنك ${b.reason} 💛` : 'فخورين فيك 💛');
+}
 function checkNote(){
   if(device.role === 'parent' || !state || !state.note || state.note.seen) return;
   const n = state.note; state.note = { ...n, seen:true }; save();
@@ -260,7 +271,7 @@ render = function(){
     });
     const lb = document.getElementById('linkBtn'); if(lb) lb.textContent = device.fid ? '🔗 الأجهزة المرتبطة' : '🔗 ربط جوال الأم والأجهزة';
     const ap = document.getElementById('approveBtn'); if(ap) ap.textContent = family.settings.approve ? '✋ تأكيد ماما للواجبات: يعمل' : '✋ تأكيد ماما للواجبات: مطفأ';
-    checkNote();
+    checkNote(); checkBonus();
   }
   if(dashOpen) renderDash();
 };
@@ -310,6 +321,18 @@ function rejectTask(k, tid){
   const t = (k.tasks||[]).find(x=>x.id === tid); if(!t) return;
   delete k.pending[tid]; save();
   addEvent(k, 'rejected', `🔁 طلبتِ من ${nameOf(k)} إكمال «${t.name}»`);
+}
+function addTaskFor(k, t){
+  normKid(k);
+  k.tasks.push(t); save();
+  addEvent(k, 'task_added', `📝 مهمة جديدة لـ ${nameOf(k)}: ${t.emoji} ${t.name}${t.once ? ' (اليوم فقط)' : ''}`);
+}
+function givePoints(k, n, reason){
+  n = Math.max(1, Math.min(20, parseInt(n)||1)); reason = String(reason||'').trim();
+  k.stars = (k.stars||0) + n; k.earned = (k.earned||0) + n;
+  k.bonus = { n, reason, ts:Date.now(), seen:false };
+  const keep = state; state = k; try{ checkBadges(); }catch(e){} state = keep;
+  save(); addEvent(k, 'bonus', `🏅 +${n} لـ ${nameOf(k)}${reason ? ': ' + reason : ''}`);
 }
 function sendNote(k, text){
   text = String(text||'').trim(); if(!text) return;
@@ -406,6 +429,26 @@ function sendNote(k, text){
   </div></div>
   <div id="toasts"></div>
   <div class="modal" id="linkBox"><div class="box lnk" id="linkInner"></div></div>
+  <div class="modal" id="taskBox"><div class="box" style="text-align:right;max-height:90vh;overflow-y:auto">
+    <div class="big" style="font-size:46px;text-align:center">📝</div><h2 id="tbTitle" style="margin:4px 0;text-align:center">مهمة جديدة</h2>
+    <input id="tbName" maxlength="40" placeholder="مثلاً: أقرأ سورة الكهف" style="width:100%;font:inherit;font-size:17px;padding:10px 12px;border-radius:14px;border:2px solid #EEE6F5;margin:6px 0">
+    <div class="emojis" id="tbEmoji" style="margin:4px 0 8px"></div>
+    <div style="font-weight:800;margin-bottom:4px">الوقت</div>
+    <div class="chips" id="tbPer" style="margin-bottom:10px"></div>
+    <div class="roleRow"><button data-o="today" class="sel">📅 اليوم فقط</button><button data-o="daily">🔁 كل يوم</button></div>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:800;margin:6px 0"><input type="checkbox" id="tbStar"> ⭐ مهمة مهمة (إطار ذهبي)</label>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:800;margin:6px 0 12px"><input type="checkbox" id="tbCheck"> ✋ تحتاج تأكيدي قبل احتساب النقطة</label>
+    <p class="errT" id="tbErr"></p>
+    <div class="row"><button class="btn ghost" id="tbCancel">إلغاء</button><button class="btn" id="tbSave">إضافة ✅</button></div>
+  </div></div>
+  <div class="modal" id="ptsBox"><div class="box">
+    <div class="big" style="font-size:50px">🏅</div><h2 id="pbTitle" style="margin:4px 0">نقاط إضافية</h2>
+    <p style="margin:0 0 8px;color:var(--muted)">كافئي طفلك على تصرّف جميل</p>
+    <div class="roleRow" id="pbN" style="direction:ltr"><button data-n="1" class="sel">+١</button><button data-n="2">+٢</button><button data-n="3">+٣</button><button data-n="5">+٥</button></div>
+    <div class="chips" id="pbQuick" style="justify-content:center;margin-bottom:8px"></div>
+    <input id="pbReason" maxlength="60" placeholder="السبب (اختياري): مثلاً ساعد أخته" style="width:100%;font:inherit;font-size:16px;padding:10px 12px;border-radius:14px;border:2px solid #EEE6F5;margin:4px 0 12px">
+    <div class="row"><button class="btn ghost" id="pbCancel">إلغاء</button><button class="btn" id="pbSave">إعطاء النقاط 🎉</button></div>
+  </div></div>
   <div class="modal" id="noteBox"><div class="box">
     <div class="big" style="font-size:50px">💌</div><h2 id="noteTitle" style="margin:4px 0">رسالة</h2>
     <textarea id="noteText" rows="3" maxlength="200" style="width:100%;font:inherit;font-size:17px;padding:10px;border-radius:14px;border:2px solid #EEE6F5;margin:8px 0"></textarea>
@@ -466,12 +509,15 @@ function renderDash(){
         <div class="kcPts">🏅 ${k.stars||0}</div></div>
       <div class="kcBar"><i style="width:${tot ? dn/tot*100 : 0}%"></i></div>
       ${hwLine}${scr}${pers}
-      <div class="kcAct"><button data-a="note" data-k="${k.id}">💌 رسالة</button><button data-a="edit" data-k="${k.id}">✏️ المهام</button></div>
+      <div class="kcAct"><button data-a="task" data-k="${k.id}">➕ مهمة</button><button data-a="pts" data-k="${k.id}">🏅 نقاط</button></div>
+      <div class="kcAct" style="margin-top:8px"><button data-a="note" data-k="${k.id}">💌 رسالة</button><button data-a="edit" data-k="${k.id}">✏️ كل المهام</button></div>
     </div>`;
   }).join('');
   kd.querySelectorAll('button[data-a]').forEach(b=>b.onclick = ()=>{
     const k = family.kids.find(x=>x.id === b.dataset.k); if(!k) return;
     if(b.dataset.a === 'note') openNote(k);
+    else if(b.dataset.a === 'task') openTaskBox(k);
+    else if(b.dataset.a === 'pts') openPtsBox(k);
     else { if(!requirePlus('تعديل المهام من مزايا بلس ✏️')) return; const i = family.kids.indexOf(k); closeDash(); family.cur = i; state = k; parentMode = true; render(); window.scrollTo(0, document.body.scrollHeight); }
   });
   // feed
@@ -499,6 +545,45 @@ function toastEvent(e){
   d.className = 'toast ' + e.type; d.textContent = e.text; box.prepend(d);
   setTimeout(()=>d.remove(), 6000); chime(e.type);
 }
+
+let tbEmoji = '⭐', tbPer = 'after', tbOnce = true;
+function openTaskBox(k){
+  if(!requirePlus('إضافة مهام خاصة من مزايا بلس ✏️')) return;
+  document.getElementById('tbTitle').textContent = 'مهمة جديدة لـ ' + nameOf(k);
+  document.getElementById('tbName').value = ''; document.getElementById('tbErr').textContent = '';
+  document.getElementById('tbStar').checked = false; document.getElementById('tbCheck').checked = false;
+  tbEmoji = '⭐'; tbPer = curPeriod(); tbOnce = true;
+  const em = document.getElementById('tbEmoji'); em.innerHTML = '';
+  ['⭐','📚','✏️','🕌','📖','🤲','🧹','🧺','🛏️','🪥','🍽️','💧','⚽','🎨','🎹','🐶','🌱','❤️','🤝','🎁'].forEach(e=>{ const b = document.createElement('button'); b.textContent = e; if(e === tbEmoji) b.classList.add('sel');
+    b.onclick = ()=>{ tbEmoji = e; [...em.children].forEach(c=>c.classList.remove('sel')); b.classList.add('sel'); if(e === '📚' || e === '✏️') document.getElementById('tbCheck').checked = true; }; em.appendChild(b); });
+  const pr = document.getElementById('tbPer'); pr.innerHTML = '';
+  PERIODS.forEach(p=>{ const b = document.createElement('button'); b.className = 'chip'; b.style.cssText = 'border:none;cursor:pointer;padding:8px 10px'; b.textContent = p.icon + ' ' + p.name;
+    const paint = ()=>[...pr.children].forEach((c,i)=>{ const on = PERIODS[i].id === tbPer; c.style.background = on ? 'var(--theme)' : ''; c.style.color = on ? '#fff' : ''; });
+    b.onclick = ()=>{ tbPer = p.id; paint(); }; pr.appendChild(b); paint(); });
+  const oo = document.querySelectorAll('#taskBox .roleRow button');
+  oo.forEach(b=>{ b.classList.toggle('sel', b.dataset.o === 'today'); b.onclick = ()=>{ tbOnce = b.dataset.o === 'today'; oo.forEach(x=>x.classList.toggle('sel', x === b)); }; });
+  document.getElementById('tbSave').onclick = ()=>{
+    const name = document.getElementById('tbName').value.trim();
+    if(!name){ document.getElementById('tbErr').textContent = 'اكتبي اسم المهمة'; return; }
+    addTaskFor(k, { id:'p'+Date.now().toString(36), period:tbPer, emoji:tbEmoji, name, special:document.getElementById('tbStar').checked, check:document.getElementById('tbCheck').checked, byParent:true, once: tbOnce ? today() : undefined });
+    document.getElementById('taskBox').classList.remove('show'); render(); renderDash();
+  };
+  document.getElementById('taskBox').classList.add('show');
+  setTimeout(()=>document.getElementById('tbName').focus(), 50);
+}
+document.getElementById('tbCancel').onclick = ()=>document.getElementById('taskBox').classList.remove('show');
+let pbN = 1;
+function openPtsBox(k){
+  document.getElementById('pbTitle').textContent = 'نقاط إضافية لـ ' + nameOf(k);
+  const ri = document.getElementById('pbReason'); ri.value = ''; pbN = 1;
+  const nb = document.querySelectorAll('#pbN button');
+  nb.forEach(b=>{ b.classList.toggle('sel', b.dataset.n === '1'); b.onclick = ()=>{ pbN = +b.dataset.n; nb.forEach(x=>x.classList.toggle('sel', x === b)); }; });
+  const q = document.getElementById('pbQuick'); q.innerHTML = '';
+  ['ساعدت إخوتك','كنت مؤدباً','أنهيت الواجب بدون تذكير','رتّبت غرفتك','صليت في وقتها','قلت الصدق'].forEach(r=>{ const c = document.createElement('button'); c.className = 'chip'; c.style.cssText = 'border:none;cursor:pointer'; c.textContent = r; c.onclick = ()=>{ ri.value = r; }; q.appendChild(c); });
+  document.getElementById('pbSave').onclick = ()=>{ givePoints(k, pbN, ri.value); document.getElementById('ptsBox').classList.remove('show'); render(); renderDash(); };
+  document.getElementById('ptsBox').classList.add('show');
+}
+document.getElementById('pbCancel').onclick = ()=>document.getElementById('ptsBox').classList.remove('show');
 
 function openNote(k){
   document.getElementById('noteTitle').textContent = 'رسالة إلى ' + nameOf(k);
