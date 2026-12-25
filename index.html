@@ -927,9 +927,9 @@ const Billing = {
   },
   buy(id){
     const C = window.CdvPurchase;
-    if(!C){ // browser demo
-      showModal('🧪','نسخة العرض','في التطبيق الحقيقي يتم الدفع عبر Google Play. هنا نفتح المزايا للتجربة فقط.');
-      unlockPlus(id.endsWith('lifetime') ? 'lifetime' : 'yearly'); return;
+    if(!C){
+      if(window.YAWMI_DEMO){ showModal('🧪','نسخة العرض','في التطبيق الحقيقي يتم الدفع عبر Google Play. هنا نفتح المزايا للتجربة فقط.'); unlockPlus(id.endsWith('lifetime') ? 'lifetime' : 'yearly'); return; }
+      showModal('📱','الاشتراك من التطبيق','اشتركوا من تطبيق «يومي الجميل» على Google Play، وتنتقل المزايا لكل أجهزة العائلة المرتبطة تلقائياً.'); return;
     }
     const p = C.store.get(id), offer = p && p.getOffer();
     if(!offer){ showModal('⏳','لحظة','المتجر غير جاهز الآن، تأكد من الاتصال بالإنترنت وحاول مرة أخرى.'); return; }
