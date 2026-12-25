@@ -604,4 +604,4 @@ function refreshAll(){
 if(device.role === 'parent'){ document.getElementById('setup').classList.remove('show'); openDash(); }
 if(device.fid) Cloud.start();
 // the web page (laptop / big screen) opens straight to linking as the parent's screen
-if(!window.Capacitor && !device.fid && !family.kids.length){ document.getElementById('setup').classList.remove('show'); joinRole = 'parent'; openLink('join'); }
+if(!window.Capacitor && !window.YAWMI_DEMO && !device.fid && !family.kids.length){ document.getElementById('setup').classList.remove('show'); joinRole = 'parent'; openLink('join'); }
