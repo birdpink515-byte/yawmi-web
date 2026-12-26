@@ -246,18 +246,18 @@
       <li>✏️ إضافة مهام خاصة بعائلتك</li>
       <li>💌 رسالة من ماما وبابا عند إكمال اليوم</li>
     </ul>
-    <button class="plan" id="planYear" data-id="yawmi_plus_yearly">
-      <span class="pTop"><b>سنوي</b><span class="pPrice" id="priceYear">٩٫٩٩$ / سنة</span></span>
+    <button class="plan sel" id="planYear" data-id="yawmi_plus_yearly">
+      <span class="tag">الأوفر ⭐ وفّر ٦٨٪</span>
+      <span class="pTop"><b>سنوي</b><span class="pPrice" id="priceYear" dir="ltr">$14.99 / سنة</span></span>
+      <small>أول ٧ أيام مجاناً 🎁 يعني أقل من ١٫٢٥$ في الشهر</small>
+    </button>
+    <button class="plan" id="planMonth" data-id="yawmi_plus_monthly">
+      <span class="pTop"><b>شهري</b><span class="pPrice" id="priceMonth" dir="ltr">$3.99 / شهر</span></span>
       <small>أول ٧ أيام مجاناً 🎁 ويمكن الإلغاء في أي وقت</small>
     </button>
-    <button class="plan sel" id="planLife" data-id="yawmi_plus_lifetime">
-      <span class="tag">الأوفر ⭐</span>
-      <span class="pTop"><b>مدى الحياة</b><span class="pPrice" id="priceLife">٢٤٫٩٩$ مرة واحدة</span></span>
-      <small>ادفع مرة وارتاح للأبد</small>
-    </button>
-    <button class="btn" id="buyBtn" style="width:100%;margin-top:6px;font-size:18px">متابعة</button>
+    <button class="btn" id="buyBtn" style="width:100%;margin-top:6px;font-size:18px">ابدأ أسبوعك المجاني 🎁</button>
     <button id="restoreBtn" class="linkBtn">استعادة المشتريات</button>
-    <p class="pwFine">الدفع عبر Google Play. الاشتراك السنوي يتجدد تلقائياً، ويمكنك إلغاؤه من إعدادات Google Play قبل نهاية الفترة.</p>
+    <p class="pwFine">الدفع عبر Google Play. الاشتراك يتجدد تلقائياً، ويمكنك إلغاؤه من إعدادات Google Play قبل نهاية الفترة.</p>
   </div>
 </div>
 
@@ -611,7 +611,7 @@ function render(){
   document.getElementById('limitSel').value = String(state.screenLimit);
   const mi = document.getElementById('msgIn'); if(document.activeElement !== mi) mi.value = state.msg || '';
   mi.placeholder = 'مثلاً: فخورين فيك يا ' + (state.name || 'بطل') + '، نحبك ❤️';
-  document.getElementById('plusBtn').textContent = isPlus() ? '🌟 أنتم مشتركون في بلس' + (family.plus.type==='lifetime' ? ' (مدى الحياة)' : ' (سنوي)') : '🌟 اشترك في يومي الجميل بلس';
+  document.getElementById('plusBtn').textContent = isPlus() ? '🌟 أنتم مشتركون في بلس' + (family.plus.type==='monthly' ? ' (شهري)' : (family.plus.type==='lifetime' ? ' (مدى الحياة)' : ' (سنوي)')) : '🌟 اشترك في يومي الجميل بلس';
   document.getElementById('soundBtn').textContent = family.sound ? '🔊 صوت التشجيع: يعمل' : '🔇 صوت التشجيع: مطفأ';
   const bc = Object.keys(state.badges).length; document.getElementById('badgeCount').textContent = bc ? '(' + bc + ')' : '';
   drawScreen();
@@ -874,15 +874,15 @@ function parentGate(cb){
 document.getElementById('gateClose').onclick = ()=>{ gateCb=null; document.getElementById('gate').classList.remove('show'); };
 
 // paywall
-let pwPlan = 'yawmi_plus_lifetime';
+let pwPlan = 'yawmi_plus_yearly';
 function openPaywall(reason){
   document.getElementById('pwReason').textContent = reason || '';
   document.getElementById('paywall').classList.add('show');
 }
-['planYear','planLife'].forEach(id=>{ document.getElementById(id).onclick = (e)=>{
+['planYear','planMonth'].forEach(id=>{ document.getElementById(id).onclick = (e)=>{
   pwPlan = e.currentTarget.dataset.id;
   document.getElementById('planYear').classList.toggle('sel', id==='planYear');
-  document.getElementById('planLife').classList.toggle('sel', id==='planLife'); }; });
+  document.getElementById('planMonth').classList.toggle('sel', id==='planMonth'); }; });
 document.getElementById('pwClose').onclick = ()=>document.getElementById('paywall').classList.remove('show');
 function unlockPlus(type){
   const was = isPlus();
@@ -901,7 +901,7 @@ const Billing = {
     const { store, ProductType, Platform } = C;
     store.register([
       { id:'yawmi_plus_yearly',   type:ProductType.PAID_SUBSCRIPTION, platform:Platform.GOOGLE_PLAY },
-      { id:'yawmi_plus_lifetime', type:ProductType.NON_CONSUMABLE,    platform:Platform.GOOGLE_PLAY }
+      { id:'yawmi_plus_monthly',  type:ProductType.PAID_SUBSCRIPTION, platform:Platform.GOOGLE_PLAY }
     ]);
     store.when()
       .approved(t => t.verify())
@@ -913,22 +913,21 @@ const Billing = {
   },
   sync(){
     const C = window.CdvPurchase; if(!C) return;
-    const st = C.store, y = st.get('yawmi_plus_yearly'), l = st.get('yawmi_plus_lifetime');
+    const st = C.store, y = st.get('yawmi_plus_yearly'), m = st.get('yawmi_plus_monthly');
+    const priceOf = p => { if(!p || !p.offers || !p.offers.length) return null; const ph = p.offers[0].pricingPhases || []; const last = ph[ph.length-1]; return last && last.price; };
     try{
-      if(l && l.pricing) document.getElementById('priceLife').textContent = l.pricing.price + ' مرة واحدة';
-      if(y && y.offers && y.offers.length){
-        const phases = y.offers[0].pricingPhases || []; const last = phases[phases.length-1];
-        if(last && last.price) document.getElementById('priceYear').textContent = last.price + ' / سنة';
-      }
+      const py = priceOf(y), pm = priceOf(m);
+      if(py) document.getElementById('priceYear').textContent = py + ' / سنة';
+      if(pm) document.getElementById('priceMonth').textContent = pm + ' / شهر';
     }catch(e){}
-    const owned = (l && l.owned) ? 'lifetime' : ((y && y.owned) ? 'yearly' : null);
+    const owned = (y && y.owned) ? 'yearly' : ((m && m.owned) ? 'monthly' : null);
     if(owned) unlockPlus(owned);
     else if(Billing.ready && family.plus && family.plus.active && (!family.plus.by || (window.device && family.plus.by === device.id))){ family.plus.active = false; save(); render(); }
   },
   buy(id){
     const C = window.CdvPurchase;
     if(!C){
-      if(window.YAWMI_DEMO){ showModal('🧪','نسخة العرض','في التطبيق الحقيقي يتم الدفع عبر Google Play. هنا نفتح المزايا للتجربة فقط.'); unlockPlus(id.endsWith('lifetime') ? 'lifetime' : 'yearly'); return; }
+      if(window.YAWMI_DEMO){ showModal('🧪','نسخة العرض','في التطبيق الحقيقي يتم الدفع عبر Google Play. هنا نفتح المزايا للتجربة فقط.'); unlockPlus(id.endsWith('monthly') ? 'monthly' : 'yearly'); return; }
       showModal('📱','الاشتراك من التطبيق','اشتركوا من تطبيق «يومي الجميل» على Google Play، وتنتقل المزايا لكل أجهزة العائلة المرتبطة تلقائياً.'); return;
     }
     const p = C.store.get(id), offer = p && p.getOffer();
